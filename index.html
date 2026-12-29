@@ -31,9 +31,20 @@
     .summary-box.wait .val { color:var(--warn); }
     table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
     th, td { border-bottom:1px solid #e5e7eb; padding:8px 6px; text-align:left; vertical-align:top; }
-    .card-text-cell { white-space:pre-line; max-width:460px; }
     .muted { color:var(--muted); font-size:12px; }
     .status-msg { margin-top:6px; font-size:13px; color:var(--ok); min-height:18px; }
+
+    /* Açılır-kapanır tek satır arşiv kartları */
+    .acc-list { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+    details.acc-item { border:1px solid #cbd5e1; border-radius:8px; background:#f8fafc; overflow:hidden; }
+    details.acc-item[open] { background:#fff; border-color:var(--ok); }
+    summary.acc-head { list-style:none; cursor:pointer; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:14px; font-weight:600; color:var(--pri); }
+    summary.acc-head::-webkit-details-marker { display:none; }
+    summary.acc-head .title { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    summary.acc-head .date { font-size:12px; font-weight:400; color:var(--muted); white-space:nowrap; }
+    summary.acc-head .arrow { font-size:12px; color:var(--muted); transition:transform .15s; }
+    details.acc-item[open] summary.acc-head .arrow { transform:rotate(180deg); }
+    .acc-body { padding:10px 12px; border-top:1px solid #e5e7eb; white-space:pre-line; line-height:1.5; font-size:13px; color:var(--ink); }
   </style>
 </head>
 <body>
@@ -125,13 +136,10 @@
       <input id="cardQuery" placeholder="11kwmotor" style="flex:1;" />
       <button type="button" id="btnFetchCard">Kart Getir</button>
     </div>
-    <div class="card" id="cardResult">Sorgu sonucu burada görünür ve otomatik olarak aşağıya kaydedilir.</div>
+    <div class="card" id="cardResult">Sorgu sonucu burada görünür ve otomatik olarak aşağıya tek satır başlık halinde kaydedilir.</div>
 
-    <h3>Kaydedilen Bilgi Kartları</h3>
-    <table>
-      <thead><tr><th>Tarih</th><th>Sorgu</th><th>Bilgi Kartı</th><th>İşlem</th></tr></thead>
-      <tbody id="cardsBody"></tbody>
-    </table>
+    <h3>Kaydedilen Bilgi Kartları (Tıklayınca Açılır)</h3>
+    <div class="acc-list" id="cardsList"></div>
   </div>
 
   <div id="panel-sozluk" class="panel">
@@ -141,15 +149,12 @@
     </div>
     <div class="status-msg" id="proxyStatus"></div>
 
-    <h3>Marka / Sözlük Araştırma Arşivi (Kalıcı Kayıtlar)</h3>
+    <h3>Marka / Sözlük Araştırma Arşivi (Tıklayınca Açılır)</h3>
     <div class="row">
-      <input id="dictSearch" placeholder="Arşivde ara (örn. Delta, sürücü, 11kw)..." style="flex:1;" />
+      <input id="dictSearch" placeholder="Arşivde ara (örn. Delta, sürücü, 22 kW)..." style="flex:1;" />
       <button type="button" class="sec" id="btnClearDictSearch">Temizle</button>
     </div>
-    <table>
-      <thead><tr><th>Tarih</th><th>Başlık / Sorgu</th><th>Kayıtlı Bilgi</th><th>İşlem</th></tr></thead>
-      <tbody id="dictArchiveBody"></tbody>
-    </table>
+    <div class="acc-list" id="dictArchiveList"></div>
   </div>
 </div>
 
@@ -218,6 +223,29 @@ function cleanCardText(raw) {
     .trim();
 }
 
+function buildAccordionHtml(items, prefix) {
+  if (!items.length) {
+    return '<div class="muted" style="padding:8px 2px;">Henüz kayıt yok.</div>';
+  }
+  return items.map(c => `
+    <details class="acc-item">
+      <summary class="acc-head">
+        <span class="title">${escapeHtml(c.query)}</span>
+        <span class="date">${escapeHtml(c.date)}</span>
+        <span class="arrow">▼</span>
+      </summary>
+      <div class="acc-body">
+        <div>${escapeHtml(c.text)}</div>
+        <div class="row" style="margin-top:10px;">
+          <button type="button" class="sec sm" data-${prefix}-open="${c.idx}">Ekrana Al</button>
+          <button type="button" class="sec sm" data-${prefix}-speak="${c.idx}">Sesli Oku</button>
+          <button type="button" class="del" data-${prefix}-del="${c.idx}">Sil</button>
+        </div>
+      </div>
+    </details>
+  `).join('');
+}
+
 function renderBudget() {
   const tb = document.getElementById('budgetBody');
   let total = 0, paid = 0, wait = 0;
@@ -271,53 +299,17 @@ function renderFaults() {
 }
 
 function renderCards() {
-  const tb = document.getElementById('cardsBody');
-  if (!state.cards.length) {
-    tb.innerHTML = '<tr><td colspan="4" class="muted">Henüz kaydedilmiş bilgi kartı yok.</td></tr>';
-  } else {
-    tb.innerHTML = state.cards.map((c, i) => `
-      <tr>
-        <td>${escapeHtml(c.date)}</td>
-        <td><strong>${escapeHtml(c.query)}</strong></td>
-        <td class="card-text-cell">${escapeHtml(c.text)}</td>
-        <td>
-          <div class="row" style="margin:0;">
-            <button type="button" class="sec sm" data-c-open="${i}">Aç</button>
-            <button type="button" class="del" data-c-del="${i}">Sil</button>
-          </div>
-        </td>
-      </tr>
-    `).join('');
-  }
+  const allItems = state.cards.map((c, idx) => ({ ...c, idx }));
+  document.getElementById('cardsList').innerHTML = buildAccordionHtml(allItems, 'c');
   renderDictArchive();
 }
 
 function renderDictArchive() {
-  const tb = document.getElementById('dictArchiveBody');
   const q = (document.getElementById('dictSearch')?.value || '').trim().toLowerCase();
   const filtered = state.cards
     .map((c, idx) => ({ ...c, idx }))
     .filter(c => !q || (c.query || '').toLowerCase().includes(q) || (c.text || '').toLowerCase().includes(q));
-
-  if (!filtered.length) {
-    tb.innerHTML = '<tr><td colspan="4" class="muted">Eşleşen arşiv kaydı yok.</td></tr>';
-    return;
-  }
-
-  tb.innerHTML = filtered.map(c => `
-    <tr>
-      <td>${escapeHtml(c.date)}</td>
-      <td><strong>${escapeHtml(c.query)}</strong></td>
-      <td class="card-text-cell">${escapeHtml(c.text)}</td>
-      <td>
-        <div class="row" style="margin:0;">
-          <button type="button" class="sec sm" data-d-open="${c.idx}">Aç</button>
-          <button type="button" class="sec sm" data-d-speak="${c.idx}">Oku</button>
-          <button type="button" class="del" data-d-del="${c.idx}">Sil</button>
-        </div>
-      </td>
-    </tr>
-  `).join('');
+  document.getElementById('dictArchiveList').innerHTML = buildAccordionHtml(filtered, 'd');
 }
 
 function renderAll() {
@@ -414,26 +406,8 @@ document.getElementById('faultBody').addEventListener('click', e => {
   renderFaults();
 });
 
-document.getElementById('cardsBody').addEventListener('click', e => {
-  const openIdx = e.target.dataset.cOpen;
-  if (openIdx !== undefined) {
-    const c = state.cards[Number(openIdx)];
-    document.getElementById('cardQuery').value = c.query;
-    document.getElementById('cardResult').textContent = c.text;
-    document.getElementById('cardPreview').value = c.text.replace(/\n+/g, ' | ');
-    return;
-  }
-  const delIdx = e.target.dataset.cDel;
-  if (delIdx !== undefined) {
-    if (!confirm('Bu bilgi kartını silmek istiyor musunuz?')) return;
-    state.cards.splice(Number(delIdx), 1);
-    saveState();
-    renderCards();
-  }
-});
-
-document.getElementById('dictArchiveBody').addEventListener('click', e => {
-  const openIdx = e.target.dataset.dOpen;
+function handleAccordionClick(e, prefix) {
+  const openIdx = e.target.dataset[prefix + 'Open'];
   if (openIdx !== undefined) {
     const c = state.cards[Number(openIdx)];
     document.getElementById('cardQuery').value = c.query;
@@ -442,7 +416,7 @@ document.getElementById('dictArchiveBody').addEventListener('click', e => {
     switchTab('kart');
     return;
   }
-  const speakIdx = e.target.dataset.dSpeak;
+  const speakIdx = e.target.dataset[prefix + 'Speak'];
   if (speakIdx !== undefined) {
     const c = state.cards[Number(speakIdx)];
     if (c?.text && 'speechSynthesis' in window) {
@@ -451,14 +425,17 @@ document.getElementById('dictArchiveBody').addEventListener('click', e => {
     }
     return;
   }
-  const delIdx = e.target.dataset.dDel;
+  const delIdx = e.target.dataset[prefix + 'Del'];
   if (delIdx !== undefined) {
-    if (!confirm('Bu arşiv kaydını silmek istiyor musunuz?')) return;
+    if (!confirm('Bu kaydı silmek istiyor musunuz?')) return;
     state.cards.splice(Number(delIdx), 1);
     saveState();
     renderCards();
   }
-});
+}
+
+document.getElementById('cardsList').addEventListener('click', e => handleAccordionClick(e, 'c'));
+document.getElementById('dictArchiveList').addEventListener('click', e => handleAccordionClick(e, 'd'));
 
 document.getElementById('dictSearch').addEventListener('input', renderDictArchive);
 document.getElementById('btnClearDictSearch').addEventListener('click', () => {
