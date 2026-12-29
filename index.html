@@ -65,7 +65,7 @@
 <div class="wrap">
   <h2>
     <span>Uzun Elektrik — Bütçe & Saha Asistanı</span>
-    <span class="sync-badge" id="syncBadge">Bulut: Bağlı değil</span>
+    <span class="sync-badge" id="syncBadge">Bulut: Bağlanıyor...</span>
   </h2>
 
   <div class="row tabs">
@@ -162,7 +162,7 @@
   <div id="panel-sozluk" class="panel">
     <h3>Canlı Bulut Eşitleme (Firebase Realtime Database)</h3>
     <div class="row">
-      <input id="fbUrlInput" placeholder="https://PROJE-ADIN-default-rtdb.europe-west1.firebasedatabase.app" style="flex:1;" />
+      <input id="fbUrlInput" placeholder="https://kombi-kontrol-c8a0e-default-rtdb.europe-west1.firebasedatabase.app" style="flex:1;" />
       <button type="button" class="ok" id="btnSaveFb">Firebase Kaydet</button>
       <button type="button" class="sec" id="btnPushFb">Şimdi Eşitle</button>
     </div>
@@ -190,6 +190,7 @@
 
 <script>
 const STORAGE_KEY = 'uzun_elektrik_state_v1';
+const DEFAULT_FB_URL = 'https://kombi-kontrol-c8a0e-default-rtdb.europe-west1.firebasedatabase.app';
 const FB_NODE = 'bakim_onarim_butce';
 let lastAddSignature = '';
 let lastAddTime = 0;
@@ -201,7 +202,7 @@ let isApplyingRemote = false;
 
 const defaultState = {
   proxyUrl: 'https://uzun-elektrik-proxy.kadiruzun6767.workers.dev',
-  firebaseUrl: '',
+  firebaseUrl: DEFAULT_FB_URL,
   budget: [],
   faults: [],
   cards: []
@@ -212,7 +213,7 @@ function loadState() {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     return {
       proxyUrl: typeof raw.proxyUrl === 'string' && raw.proxyUrl.trim() ? raw.proxyUrl.trim() : defaultState.proxyUrl,
-      firebaseUrl: typeof raw.firebaseUrl === 'string' ? raw.firebaseUrl.trim().replace(/\/+$/, '') : '',
+      firebaseUrl: typeof raw.firebaseUrl === 'string' && raw.firebaseUrl.trim() ? raw.firebaseUrl.trim().replace(/\/+$/, '') : DEFAULT_FB_URL,
       budget: Array.isArray(raw.budget) ? raw.budget : [],
       faults: Array.isArray(raw.faults) ? raw.faults : [],
       cards: Array.isArray(raw.cards) ? raw.cards : []
@@ -421,7 +422,7 @@ function renderDictArchive() {
 
 function renderAll() {
   document.getElementById('proxyInput').value = state.proxyUrl;
-  document.getElementById('fbUrlInput').value = state.firebaseUrl || '';
+  document.getElementById('fbUrlInput').value = state.firebaseUrl || DEFAULT_FB_URL;
   renderBudget();
   renderFaults();
   renderCards();
@@ -635,14 +636,14 @@ document.getElementById('fileImport').addEventListener('change', async e => {
     const imported = JSON.parse(await file.text());
     state = {
       proxyUrl: imported.proxyUrl || state.proxyUrl,
-      firebaseUrl: imported.firebaseUrl || state.firebaseUrl,
+      firebaseUrl: imported.firebaseUrl || state.firebaseUrl || DEFAULT_FB_URL,
       budget: Array.isArray(imported.budget) ? imported.budget : [],
       faults: Array.isArray(imported.faults) ? imported.faults : [],
       cards: Array.isArray(imported.cards) ? imported.cards : []
     };
     saveState(false);
     renderAll();
-    if (state.firebaseUrl) initFirebase(state.firebaseUrl);
+    initFirebase(state.firebaseUrl);
   } catch {
     alert('Geçersiz JSON dosyası.');
   }
@@ -672,7 +673,7 @@ document.getElementById('btnVoice').addEventListener('click', () => {
 });
 
 renderAll();
-if (state.firebaseUrl) initFirebase(state.firebaseUrl);
+initFirebase(state.firebaseUrl);
 </script>
 </body>
 </html>
