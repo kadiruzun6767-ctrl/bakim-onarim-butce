@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bakım Onarım - Bütçe</title>
+  <style>
+    :root { --bg:#f4f6f9; --card:#fff; --ink:#111827; --muted:#4b5563; --pri:#1e3a5f; --sec:#e5e7eb; --ok:#0f766e; --warn:#b45309; --del:#b91c1c; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin:0; padding:16px; background:var(--bg); color:var(--ink); }
+    .wrap { max-width:980px; margin:0 auto; background:var(--card); padding:16px; border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,.06); }
+    h2 { margin:0 0 12px; font-size:20px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; align-items:center; }
+    input, select, textarea, button { padding:9px 10px; border-radius:8px; border:1px solid #cbd5e1; font-size:14px; }
+    textarea { width:100%; min-height:64px; box-sizing:border-box; }
+    button { border:none; background:var(--pri); color:#fff; cursor:pointer; font-weight:600; }
+    button.sec { background:var(--sec); color:var(--ink); }
+    button.ok { background:var(--ok); }
+    button.warn { background:var(--warn); }
+    button.del { background:var(--del); padding:6px 10px; font-size:13px; }
+    .tabs button.active { background:var(--ok); }
+    .panel { display:none; margin-top:12px; }
+    .panel.active { display:block; }
+    .card { border:1px solid #99f6e4; background:#f0fdfa; padding:12px; border-radius:10px; margin:10px 0; white-space:pre-line; line-height:1.5; }
+    table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
+    th, td { border-bottom:1px solid #e5e7eb; padding:8px 6px; text-align:left; vertical-align:middle; }
+    .muted { color:var(--muted); font-size:12px; }
+    .status-msg { margin-top:6px; font-size:13px; color:var(--ok); min-height:18px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h2>Uzun Elektrik — Bütçe & Saha Asistanı</h2>
+
+  <div class="row tabs">
+    <button type="button" data-tab="butce" class="active">Bütçe</button>
+    <button type="button" data-tab="ariza">Arıza Kaydı</button>
+    <button type="button" data-tab="kart">Bilgi & Fiyat Kartı</button>
+    <button type="button" data-tab="sozluk">Marka / Sözlük</button>
+    <button type="button" class="sec" id="btnExport">JSON İndir</button>
+    <label class="sec" style="padding:9px 10px;border-radius:8px;cursor:pointer;font-weight:600;">
+      JSON Yükle <input type="file" id="fileImport" accept="application/json" style="display:none;" />
+    </label>
+  </div>
+
+  <div class="row">
+    <textarea id="cmdInput" placeholder="Örn: 11kwmotor veya 20 amper şalter schneider"></textarea>
+  </div>
+  <div class="row">
+    <button type="button" id="btnCmd">Komutu İşle</button>
+    <button type="button" class="sec" id="btnVoice">Sesli Dinle</button>
+    <button type="button" class="sec" id="btnSpeak">Sesli Oku</button>
+    <span class="muted" id="voiceErr"></span>
+  </div>
+  <input id="cardPreview" readonly placeholder="Bilgi kartı ekranda (otomatik kaydedilmedi)." style="width:100%;box-sizing:border-box;background:#f8fafc;" />
+
+  <div id="panel-butce" class="panel active">
+    <div class="row">
+      <input id="bTitle" placeholder="Kalem adı (örn. Sigorta)" />
+      <input id="bAmount" type="number" step="0.01" placeholder="Tutar (TL)" />
+      <select id="bStatus">
+        <option value="Bekliyor">Bekliyor</option>
+        <option value="Ödendi">Ödendi</option>
+      </select>
+      <button type="button" class="ok" id="btnAddBudget">+ Kalem Ekle</button>
+    </div>
+    <table>
+      <thead><tr><th>Tarih</th><th>Kalem</th><th>Tutar</th><th>Durum</th><th>İşlem</th></tr></thead>
+      <tbody id="budgetBody"></tbody>
+    </table>
+  </div>
+
+  <div id="panel-ariza" class="panel">
+    <div class="card" id="refCard">
+      <strong>11 kW Motor Etiket Referansı (Salt Okunur)</strong>
+      <div class="muted">Tipik 3~ 400V Δ / 690V Y değerleri: Anma Akımı ~21-22 A, Devir ~1450-1470 d/d.</div>
+      <div class="row">
+        <button type="button" class="ok" id="btnToFault">Arıza Kaydına Aktar</button>
+        <button type="button" class="sec" id="btnHideRef">Kapat</button>
+      </div>
+    </div>
+    <div class="row">
+      <input id="fBrand" placeholder="Marka (örn. Delta)" />
+      <input id="fBranch" placeholder="Dal (örn. Sürücü)" />
+      <input id="fModel" placeholder="Model (örn. VFD-E)" />
+      <input id="fCode" placeholder="Kod (örn. OC)" />
+      <input id="fNote" placeholder="Ölçüm / Not" />
+      <select id="fStatus">
+        <option value="Açık">Açık</option>
+        <option value="Kapalı">Kapalı</option>
+      </select>
+      <button type="button" class="ok" id="btnAddFault">Kaydet</button>
+    </div>
+    <table>
+      <thead><tr><th>Tarih</th><th>Marka</th><th>Dal</th><th>Model</th><th>Kod</th><th>Not</th><th>Durum</th><th>İşlem</th></tr></thead>
+      <tbody id="faultBody"></tbody>
+    </table>
+  </div>
+
+  <div id="panel-kart" class="panel">
+    <div class="row">
+      <input id="cardQuery" placeholder="11kwmotor" style="flex:1;" />
+      <button type="button" id="btnFetchCard">Kart Getir</button>
+    </div>
+    <div class="card" id="cardResult">Sorgu sonucu burada görünür.</div>
+  </div>
+
+  <div id="panel-sozluk" class="panel">
+    <div class="row">
+      <input id="proxyInput" placeholder="İsteğe bağlı PROXY_URL (Cloudflare Worker / Firebase Function)" style="flex:1;" />
+      <button type="button" id="btnSaveProxy">Proxy Kaydet</button>
+    </div>
+    <div class="status-msg" id="proxyStatus"></div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'uzun_elektrik_state_v1';
+let lastAddSignature = '';
+let lastAddTime = 0;
+
+const defaultState = {
+  proxyUrl: 'https://uzun-elektrik-proxy.kadiruzun6767.workers.dev',
+  budget: [],
+  faults: []
+};
+
+function loadState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    return {
+      proxyUrl: typeof raw.proxyUrl === 'string' && raw.proxyUrl.trim() ? raw.proxyUrl.trim() : defaultState.proxyUrl,
+      budget: Array.isArray(raw.budget) ? raw.budget : [],
+      faults: Array.isArray(raw.faults) ? raw.faults : []
+    };
+  } catch {
+    return structuredClone(defaultState);
+  }
+}
+
+let state = loadState();
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function nowStr() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function isDuplicateAdd(sig) {
+  const now = Date.now();
+  if (sig === lastAddSignature && now - lastAddTime < 2000) return true;
+  lastAddSignature = sig;
+  lastAddTime = now;
+  return false;
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function cleanCardText(raw) {
+  return String(raw ?? '')
+    .replace(/\*\*/g, '')
+    .replace(/^\s*\*\s+/gm, '• ')
+    .replace(/\s*\*\s*/g, '\n')
+    .replace(/\$([^$]+)\$/g, '$1')
+    .replace(/\\cos\s*\\varphi/g, 'cos φ')
+    .replace(/\\/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function renderBudget() {
+  const tb = document.getElementById('budgetBody');
+  tb.innerHTML = state.budget.map((item, i) => `
+    <tr>
+      <td>${escapeHtml(item.date)}</td>
+      <td>${escapeHtml(item.title)}</td>
+      <td>${escapeHtml(item.amount)} TL</td>
+      <td>
+        <select data-b-status="${i}">
+          <option value="Bekliyor" ${item.status === 'Bekliyor' ? 'selected' : ''}>Bekliyor</option>
+          <option value="Ödendi" ${item.status === 'Ödendi' ? 'selected' : ''}>Ödendi</option>
+        </select>
+      </td>
+      <td><button type="button" class="del" data-b-del="${i}">Sil</button></td>
+    </tr>
+  `).join('');
+}
+
+function renderFaults() {
+  const tb = document.getElementById('faultBody');
+  tb.innerHTML = state.faults.map((f, i) => `
+    <tr>
+      <td>${escapeHtml(f.date)}</td>
+      <td>${escapeHtml(f.brand || 'Genel')}</td>
+      <td>${escapeHtml(f.branch || 'Motor')}</td>
+      <td>${escapeHtml(f.model || '-')}</td>
+      <td>${escapeHtml(f.code || '-')}</td>
+      <td>${escapeHtml(f.note || '')}</td>
+      <td>
+        <select data-f-status="${i}">
+          <option value="Açık" ${f.status === 'Açık' ? 'selected' : ''}>Açık</option>
+          <option value="Kapalı" ${f.status === 'Kapalı' ? 'selected' : ''}>Kapalı</option>
+        </select>
+      </td>
+      <td><button type="button" class="del" data-f-del="${i}">Sil</button></td>
+    </tr>
+  `).join('');
+}
+
+function renderAll() {
+  document.getElementById('proxyInput').value = state.proxyUrl;
+  renderBudget();
+  renderFaults();
+}
+
+document.querySelectorAll('[data-tab]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+document.getElementById('btnAddBudget').addEventListener('click', () => {
+  const title = document.getElementById('bTitle').value.trim();
+  const amount = document.getElementById('bAmount').value.trim();
+  const status = document.getElementById('bStatus').value;
+  if (!title || !amount) return;
+  const sig = `b:${title}:${amount}`;
+  if (isDuplicateAdd(sig)) return;
+  state.budget.unshift({ date: nowStr(), title, amount, status });
+  saveState();
+  renderBudget();
+  document.getElementById('bTitle').value = '';
+  document.getElementById('bAmount').value = '';
+});
+
+document.getElementById('budgetBody').addEventListener('change', e => {
+  const idx = e.target.dataset.bStatus;
+  if (idx === undefined) return;
+  state.budget[Number(idx)].status = e.target.value;
+  saveState();
+});
+
+document.getElementById('budgetBody').addEventListener('click', e => {
+  const idx = e.target.dataset.bDel;
+  if (idx === undefined) return;
+  if (!confirm('Bu bütçe satırını silmek istiyor musunuz?')) return;
+  state.budget.splice(Number(idx), 1);
+  saveState();
+  renderBudget();
+});
+
+function addFaultRecord(rec) {
+  const sig = `f:${rec.brand}:${rec.branch}:${rec.model}:${rec.code}:${rec.note}`;
+  if (isDuplicateAdd(sig)) return;
+  state.faults.unshift({ date: nowStr(), status: 'Açık', ...rec });
+  saveState();
+  renderFaults();
+}
+
+document.getElementById('btnAddFault').addEventListener('click', () => {
+  addFaultRecord({
+    brand: document.getElementById('fBrand').value.trim() || 'Genel',
+    branch: document.getElementById('fBranch').value.trim() || 'Motor',
+    model: document.getElementById('fModel').value.trim() || '-',
+    code: document.getElementById('fCode').value.trim() || '-',
+    note: document.getElementById('fNote').value.trim(),
+    status: document.getElementById('fStatus').value
+  });
+});
+
+document.getElementById('btnToFault').addEventListener('click', () => {
+  const q = document.getElementById('cmdInput').value.trim() || '11kwmotor';
+  addFaultRecord({
+    brand: 'Genel',
+    branch: 'Motor',
+    model: '-',
+    code: '-',
+    note: `11 kW Motor Etiket Referansı (Salt Okunur): ${q}`,
+    status: 'Açık'
+  });
+});
+
+document.getElementById('faultBody').addEventListener('change', e => {
+  const idx = e.target.dataset.fStatus;
+  if (idx === undefined) return;
+  state.faults[Number(idx)].status = e.target.value;
+  saveState();
+});
+
+document.getElementById('faultBody').addEventListener('click', e => {
+  const idx = e.target.dataset.fDel;
+  if (idx === undefined) return;
+  if (!confirm('Bu arıza kaydını silmek istiyor musunuz?')) return;
+  state.faults.splice(Number(idx), 1);
+  saveState();
+  renderFaults();
+});
+
+document.getElementById('btnHideRef').addEventListener('click', () => {
+  document.getElementById('refCard').style.display = 'none';
+});
+
+document.getElementById('btnSaveProxy').addEventListener('click', () => {
+  const val = document.getElementById('proxyInput').value.trim();
+  state.proxyUrl = val;
+  saveState();
+  document.getElementById('proxyStatus').textContent = 'Proxy adresi kaydedildi.';
+});
+
+async function fetchCard(promptText) {
+  const resEl = document.getElementById('cardResult');
+  const prevEl = document.getElementById('cardPreview');
+  if (!state.proxyUrl) {
+    resEl.textContent = 'Önce Marka / Sözlük sekmesinde PROXY_URL kaydedin.';
+    return;
+  }
+  const formattedPrompt = `Yanıtı her zaman Türkçe, kısa ve teknik saha kartı formatında ver. Sorgu: ${promptText}`;
+  resEl.textContent = 'Sorgulanıyor...';
+  try {
+    const r = await fetch(state.proxyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: formattedPrompt, query: formattedPrompt, prompt: formattedPrompt })
+    });
+    const data = await r.json().catch(() => ({}));
+    const rawText = data.text ?? data.reply ?? data.result ?? data.answer ?? data.body ?? JSON.stringify(data);
+    const text = cleanCardText(rawText);
+    resEl.textContent = text;
+    prevEl.value = text.replace(/\n+/g, ' | ');
+  } catch (err) {
+    resEl.textContent = 'Proxy hatası: ' + (err.message || err);
+  }
+}
+
+document.getElementById('btnFetchCard').addEventListener('click', () => {
+  fetchCard(document.getElementById('cardQuery').value.trim() || '11kwmotor');
+});
+
+document.getElementById('btnCmd').addEventListener('click', () => {
+  const q = document.getElementById('cmdInput').value.trim() || '11kwmotor';
+  document.getElementById('cardQuery').value = q;
+  document.getElementById('refCard').style.display = 'block';
+  fetchCard(q);
+});
+
+document.getElementById('btnExport').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'uzun-elektrik-yedek.json';
+  a.click();
+});
+
+document.getElementById('fileImport').addEventListener('change', async e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const imported = JSON.parse(await file.text());
+    state = {
+      proxyUrl: imported.proxyUrl || state.proxyUrl,
+      budget: Array.isArray(imported.budget) ? imported.budget : [],
+      faults: Array.isArray(imported.faults) ? imported.faults : []
+    };
+    saveState();
+    renderAll();
+  } catch {
+    alert('Geçersiz JSON dosyası.');
+  }
+});
+
+document.getElementById('btnSpeak').addEventListener('click', () => {
+  const txt = document.getElementById('cardResult').textContent.trim();
+  if (txt && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(txt));
+  }
+});
+
+document.getElementById('btnVoice').addEventListener('click', () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const errEl = document.getElementById('voiceErr');
+  if (!SR) { errEl.textContent = 'Tarayıcı sesli girişi desteklemiyor.'; return; }
+  const rec = new SR();
+  rec.lang = 'tr-TR';
+  rec.onerror = ev => { errEl.textContent = 'Ses hatası: ' + ev.error; };
+  rec.onresult = ev => {
+    const t = ev.results[0][0].transcript;
+    document.getElementById('cmdInput').value = t;
+    errEl.textContent = '';
+  };
+  rec.start();
+});
+
+renderAll();
+</script>
+</body>
+</html>
