@@ -2,8 +2,19 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Bakım Onarım - Bütçe</title>
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bakım Bütçe">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.json">
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+    }
+  </script>
   <style>
     :root { --bg:#f4f6f9; --card:#fff; --ink:#111827; --muted:#4b5563; --pri:#1e3a5f; --sec:#e5e7eb; --ok:#0f766e; --warn:#b45309; --del:#b91c1c; }
     body { font-family: system-ui, -apple-system, sans-serif; margin:0; padding:16px; background:var(--bg); color:var(--ink); }
@@ -412,140 +423,4 @@ function handleAccordionClick(e, prefix) {
     const c = state.cards[Number(openIdx)];
     document.getElementById('cardQuery').value = c.query;
     document.getElementById('cardResult').textContent = c.text;
-    document.getElementById('cardPreview').value = c.text.replace(/\n+/g, ' | ');
-    switchTab('kart');
-    return;
-  }
-  const speakIdx = e.target.dataset[prefix + 'Speak'];
-  if (speakIdx !== undefined) {
-    const c = state.cards[Number(speakIdx)];
-    if (c?.text && 'speechSynthesis' in window) {
-      speechSynthesis.cancel();
-      speechSynthesis.speak(new SpeechSynthesisUtterance(c.text));
-    }
-    return;
-  }
-  const delIdx = e.target.dataset[prefix + 'Del'];
-  if (delIdx !== undefined) {
-    if (!confirm('Bu kaydı silmek istiyor musunuz?')) return;
-    state.cards.splice(Number(delIdx), 1);
-    saveState();
-    renderCards();
-  }
-}
-
-document.getElementById('cardsList').addEventListener('click', e => handleAccordionClick(e, 'c'));
-document.getElementById('dictArchiveList').addEventListener('click', e => handleAccordionClick(e, 'd'));
-
-document.getElementById('dictSearch').addEventListener('input', renderDictArchive);
-document.getElementById('btnClearDictSearch').addEventListener('click', () => {
-  document.getElementById('dictSearch').value = '';
-  renderDictArchive();
-});
-
-document.getElementById('btnHideRef').addEventListener('click', () => {
-  document.getElementById('refCard').style.display = 'none';
-});
-
-document.getElementById('btnSaveProxy').addEventListener('click', () => {
-  const val = document.getElementById('proxyInput').value.trim();
-  state.proxyUrl = val;
-  saveState();
-  document.getElementById('proxyStatus').textContent = 'Proxy adresi kaydedildi.';
-});
-
-async function fetchCard(promptText) {
-  const resEl = document.getElementById('cardResult');
-  const prevEl = document.getElementById('cardPreview');
-  if (!state.proxyUrl) {
-    resEl.textContent = 'Önce Marka / Sözlük sekmesinde PROXY_URL kaydedin.';
-    return;
-  }
-  const formattedPrompt = `Yanıtı her zaman Türkçe, kısa ve teknik saha kartı formatında ver. Sorgu: ${promptText}`;
-  resEl.textContent = 'Sorgulanıyor...';
-  try {
-    const r = await fetch(state.proxyUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ q: formattedPrompt, query: formattedPrompt, prompt: formattedPrompt })
-    });
-    const data = await r.json().catch(() => ({}));
-    const rawText = data.text ?? data.reply ?? data.result ?? data.answer ?? data.body ?? JSON.stringify(data);
-    const text = cleanCardText(rawText);
-    resEl.textContent = text;
-    prevEl.value = text.replace(/\n+/g, ' | ');
-
-    if (text && !text.startsWith('Proxy hatası')) {
-      state.cards.unshift({ date: nowStr(), query: promptText, text });
-      saveState();
-      renderCards();
-    }
-  } catch (err) {
-    resEl.textContent = 'Proxy hatası: ' + (err.message || err);
-  }
-}
-
-document.getElementById('btnFetchCard').addEventListener('click', () => {
-  fetchCard(document.getElementById('cardQuery').value.trim() || '11kwmotor');
-});
-
-document.getElementById('btnCmd').addEventListener('click', () => {
-  const q = document.getElementById('cmdInput').value.trim() || '11kwmotor';
-  document.getElementById('cardQuery').value = q;
-  document.getElementById('refCard').style.display = 'block';
-  fetchCard(q);
-});
-
-document.getElementById('btnExport').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'uzun-elektrik-yedek.json';
-  a.click();
-});
-
-document.getElementById('fileImport').addEventListener('change', async e => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  try {
-    const imported = JSON.parse(await file.text());
-    state = {
-      proxyUrl: imported.proxyUrl || state.proxyUrl,
-      budget: Array.isArray(imported.budget) ? imported.budget : [],
-      faults: Array.isArray(imported.faults) ? imported.faults : [],
-      cards: Array.isArray(imported.cards) ? imported.cards : []
-    };
-    saveState();
-    renderAll();
-  } catch {
-    alert('Geçersiz JSON dosyası.');
-  }
-});
-
-document.getElementById('btnSpeak').addEventListener('click', () => {
-  const txt = document.getElementById('cardResult').textContent.trim();
-  if (txt && 'speechSynthesis' in window) {
-    speechSynthesis.cancel();
-    speechSynthesis.speak(new SpeechSynthesisUtterance(txt));
-  }
-});
-
-document.getElementById('btnVoice').addEventListener('click', () => {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const errEl = document.getElementById('voiceErr');
-  if (!SR) { errEl.textContent = 'Tarayıcı sesli girişi desteklemiyor.'; return; }
-  const rec = new SR();
-  rec.lang = 'tr-TR';
-  rec.onerror = ev => { errEl.textContent = 'Ses hatası: ' + ev.error; };
-  rec.onresult = ev => {
-    const t = ev.results[0][0].transcript;
-    document.getElementById('cmdInput').value = t;
-    errEl.textContent = '';
-  };
-  rec.start();
-});
-
-renderAll();
-</script>
-</body>
-</html>
+    document.getElementById
