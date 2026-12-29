@@ -9,6 +9,7 @@
     body { font-family: system-ui, -apple-system, sans-serif; margin:0; padding:16px; background:var(--bg); color:var(--ink); }
     .wrap { max-width:980px; margin:0 auto; background:var(--card); padding:16px; border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,.06); }
     h2 { margin:0 0 12px; font-size:20px; }
+    h3 { margin:16px 0 8px; font-size:16px; color:var(--pri); }
     .row { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; align-items:center; }
     input, select, textarea, button { padding:9px 10px; border-radius:8px; border:1px solid #cbd5e1; font-size:14px; }
     textarea { width:100%; min-height:64px; box-sizing:border-box; }
@@ -17,6 +18,7 @@
     button.ok { background:var(--ok); }
     button.warn { background:var(--warn); }
     button.del { background:var(--del); padding:6px 10px; font-size:13px; }
+    button.sm { padding:6px 10px; font-size:13px; }
     .tabs button.active { background:var(--ok); }
     .panel { display:none; margin-top:12px; }
     .panel.active { display:block; }
@@ -28,7 +30,8 @@
     .summary-box.paid .val { color:var(--ok); }
     .summary-box.wait .val { color:var(--warn); }
     table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
-    th, td { border-bottom:1px solid #e5e7eb; padding:8px 6px; text-align:left; vertical-align:middle; }
+    th, td { border-bottom:1px solid #e5e7eb; padding:8px 6px; text-align:left; vertical-align:top; }
+    .card-text-cell { white-space:pre-line; max-width:460px; }
     .muted { color:var(--muted); font-size:12px; }
     .status-msg { margin-top:6px; font-size:13px; color:var(--ok); min-height:18px; }
   </style>
@@ -57,7 +60,7 @@
     <button type="button" class="sec" id="btnSpeak">Sesli Oku</button>
     <span class="muted" id="voiceErr"></span>
   </div>
-  <input id="cardPreview" readonly placeholder="Bilgi kartı ekranda (otomatik kaydedilmedi)." style="width:100%;box-sizing:border-box;background:#f8fafc;" />
+  <input id="cardPreview" readonly placeholder="Son bilgi kartı özeti burada görünür." style="width:100%;box-sizing:border-box;background:#f8fafc;" />
 
   <div id="panel-butce" class="panel active">
     <div class="summary-grid">
@@ -122,7 +125,13 @@
       <input id="cardQuery" placeholder="11kwmotor" style="flex:1;" />
       <button type="button" id="btnFetchCard">Kart Getir</button>
     </div>
-    <div class="card" id="cardResult">Sorgu sonucu burada görünür.</div>
+    <div class="card" id="cardResult">Sorgu sonucu burada görünür ve otomatik olarak aşağıya kaydedilir.</div>
+
+    <h3>Kaydedilen Bilgi Kartları</h3>
+    <table>
+      <thead><tr><th>Tarih</th><th>Sorgu</th><th>Bilgi Kartı</th><th>İşlem</th></tr></thead>
+      <tbody id="cardsBody"></tbody>
+    </table>
   </div>
 
   <div id="panel-sozluk" class="panel">
@@ -131,6 +140,16 @@
       <button type="button" id="btnSaveProxy">Proxy Kaydet</button>
     </div>
     <div class="status-msg" id="proxyStatus"></div>
+
+    <h3>Marka / Sözlük Araştırma Arşivi (Kalıcı Kayıtlar)</h3>
+    <div class="row">
+      <input id="dictSearch" placeholder="Arşivde ara (örn. Delta, sürücü, 11kw)..." style="flex:1;" />
+      <button type="button" class="sec" id="btnClearDictSearch">Temizle</button>
+    </div>
+    <table>
+      <thead><tr><th>Tarih</th><th>Başlık / Sorgu</th><th>Kayıtlı Bilgi</th><th>İşlem</th></tr></thead>
+      <tbody id="dictArchiveBody"></tbody>
+    </table>
   </div>
 </div>
 
@@ -142,7 +161,8 @@ let lastAddTime = 0;
 const defaultState = {
   proxyUrl: 'https://uzun-elektrik-proxy.kadiruzun6767.workers.dev',
   budget: [],
-  faults: []
+  faults: [],
+  cards: []
 };
 
 function loadState() {
@@ -151,7 +171,8 @@ function loadState() {
     return {
       proxyUrl: typeof raw.proxyUrl === 'string' && raw.proxyUrl.trim() ? raw.proxyUrl.trim() : defaultState.proxyUrl,
       budget: Array.isArray(raw.budget) ? raw.budget : [],
-      faults: Array.isArray(raw.faults) ? raw.faults : []
+      faults: Array.isArray(raw.faults) ? raw.faults : [],
+      cards: Array.isArray(raw.cards) ? raw.cards : []
     };
   } catch {
     return structuredClone(defaultState);
@@ -249,19 +270,70 @@ function renderFaults() {
   `).join('');
 }
 
+function renderCards() {
+  const tb = document.getElementById('cardsBody');
+  if (!state.cards.length) {
+    tb.innerHTML = '<tr><td colspan="4" class="muted">Henüz kaydedilmiş bilgi kartı yok.</td></tr>';
+  } else {
+    tb.innerHTML = state.cards.map((c, i) => `
+      <tr>
+        <td>${escapeHtml(c.date)}</td>
+        <td><strong>${escapeHtml(c.query)}</strong></td>
+        <td class="card-text-cell">${escapeHtml(c.text)}</td>
+        <td>
+          <div class="row" style="margin:0;">
+            <button type="button" class="sec sm" data-c-open="${i}">Aç</button>
+            <button type="button" class="del" data-c-del="${i}">Sil</button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+  renderDictArchive();
+}
+
+function renderDictArchive() {
+  const tb = document.getElementById('dictArchiveBody');
+  const q = (document.getElementById('dictSearch')?.value || '').trim().toLowerCase();
+  const filtered = state.cards
+    .map((c, idx) => ({ ...c, idx }))
+    .filter(c => !q || (c.query || '').toLowerCase().includes(q) || (c.text || '').toLowerCase().includes(q));
+
+  if (!filtered.length) {
+    tb.innerHTML = '<tr><td colspan="4" class="muted">Eşleşen arşiv kaydı yok.</td></tr>';
+    return;
+  }
+
+  tb.innerHTML = filtered.map(c => `
+    <tr>
+      <td>${escapeHtml(c.date)}</td>
+      <td><strong>${escapeHtml(c.query)}</strong></td>
+      <td class="card-text-cell">${escapeHtml(c.text)}</td>
+      <td>
+        <div class="row" style="margin:0;">
+          <button type="button" class="sec sm" data-d-open="${c.idx}">Aç</button>
+          <button type="button" class="sec sm" data-d-speak="${c.idx}">Oku</button>
+          <button type="button" class="del" data-d-del="${c.idx}">Sil</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
 function renderAll() {
   document.getElementById('proxyInput').value = state.proxyUrl;
   renderBudget();
   renderFaults();
+  renderCards();
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tabName));
 }
 
 document.querySelectorAll('[data-tab]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
-  });
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
 document.getElementById('btnAddBudget').addEventListener('click', () => {
@@ -342,6 +414,58 @@ document.getElementById('faultBody').addEventListener('click', e => {
   renderFaults();
 });
 
+document.getElementById('cardsBody').addEventListener('click', e => {
+  const openIdx = e.target.dataset.cOpen;
+  if (openIdx !== undefined) {
+    const c = state.cards[Number(openIdx)];
+    document.getElementById('cardQuery').value = c.query;
+    document.getElementById('cardResult').textContent = c.text;
+    document.getElementById('cardPreview').value = c.text.replace(/\n+/g, ' | ');
+    return;
+  }
+  const delIdx = e.target.dataset.cDel;
+  if (delIdx !== undefined) {
+    if (!confirm('Bu bilgi kartını silmek istiyor musunuz?')) return;
+    state.cards.splice(Number(delIdx), 1);
+    saveState();
+    renderCards();
+  }
+});
+
+document.getElementById('dictArchiveBody').addEventListener('click', e => {
+  const openIdx = e.target.dataset.dOpen;
+  if (openIdx !== undefined) {
+    const c = state.cards[Number(openIdx)];
+    document.getElementById('cardQuery').value = c.query;
+    document.getElementById('cardResult').textContent = c.text;
+    document.getElementById('cardPreview').value = c.text.replace(/\n+/g, ' | ');
+    switchTab('kart');
+    return;
+  }
+  const speakIdx = e.target.dataset.dSpeak;
+  if (speakIdx !== undefined) {
+    const c = state.cards[Number(speakIdx)];
+    if (c?.text && 'speechSynthesis' in window) {
+      speechSynthesis.cancel();
+      speechSynthesis.speak(new SpeechSynthesisUtterance(c.text));
+    }
+    return;
+  }
+  const delIdx = e.target.dataset.dDel;
+  if (delIdx !== undefined) {
+    if (!confirm('Bu arşiv kaydını silmek istiyor musunuz?')) return;
+    state.cards.splice(Number(delIdx), 1);
+    saveState();
+    renderCards();
+  }
+});
+
+document.getElementById('dictSearch').addEventListener('input', renderDictArchive);
+document.getElementById('btnClearDictSearch').addEventListener('click', () => {
+  document.getElementById('dictSearch').value = '';
+  renderDictArchive();
+});
+
 document.getElementById('btnHideRef').addEventListener('click', () => {
   document.getElementById('refCard').style.display = 'none';
 });
@@ -373,6 +497,12 @@ async function fetchCard(promptText) {
     const text = cleanCardText(rawText);
     resEl.textContent = text;
     prevEl.value = text.replace(/\n+/g, ' | ');
+
+    if (text && !text.startsWith('Proxy hatası')) {
+      state.cards.unshift({ date: nowStr(), query: promptText, text });
+      saveState();
+      renderCards();
+    }
   } catch (err) {
     resEl.textContent = 'Proxy hatası: ' + (err.message || err);
   }
@@ -405,7 +535,8 @@ document.getElementById('fileImport').addEventListener('change', async e => {
     state = {
       proxyUrl: imported.proxyUrl || state.proxyUrl,
       budget: Array.isArray(imported.budget) ? imported.budget : [],
-      faults: Array.isArray(imported.faults) ? imported.faults : []
+      faults: Array.isArray(imported.faults) ? imported.faults : [],
+      cards: Array.isArray(imported.cards) ? imported.cards : []
     };
     saveState();
     renderAll();
