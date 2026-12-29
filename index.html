@@ -19,8 +19,11 @@
     :root { --bg:#f4f6f9; --card:#fff; --ink:#111827; --muted:#4b5563; --pri:#1e3a5f; --sec:#e5e7eb; --ok:#0f766e; --warn:#b45309; --del:#b91c1c; }
     body { font-family: system-ui, -apple-system, sans-serif; margin:0; padding:16px; background:var(--bg); color:var(--ink); }
     .wrap { max-width:980px; margin:0 auto; background:var(--card); padding:16px; border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,.06); }
-    h2 { margin:0 0 12px; font-size:20px; }
+    h2 { margin:0 0 12px; font-size:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
     h3 { margin:16px 0 8px; font-size:16px; color:var(--pri); }
+    .sync-badge { font-size:12px; font-weight:600; padding:4px 10px; border-radius:99px; background:#e5e7eb; color:#374151; }
+    .sync-badge.on { background:#ccfbf1; color:#0f766e; }
+    .sync-badge.err { background:#fee2e2; color:#b91c1c; }
     .row { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; align-items:center; }
     input, select, textarea, button { padding:9px 10px; border-radius:8px; border:1px solid #cbd5e1; font-size:14px; }
     textarea { width:100%; min-height:64px; box-sizing:border-box; }
@@ -60,7 +63,10 @@
 </head>
 <body>
 <div class="wrap">
-  <h2>Uzun Elektrik — Bütçe & Saha Asistanı</h2>
+  <h2>
+    <span>Uzun Elektrik — Bütçe & Saha Asistanı</span>
+    <span class="sync-badge" id="syncBadge">Bulut: Bağlı değil</span>
+  </h2>
 
   <div class="row tabs">
     <button type="button" data-tab="butce" class="active">Bütçe</button>
@@ -154,6 +160,15 @@
   </div>
 
   <div id="panel-sozluk" class="panel">
+    <h3>Canlı Bulut Eşitleme (Firebase Realtime Database)</h3>
+    <div class="row">
+      <input id="fbUrlInput" placeholder="https://PROJE-ADIN-default-rtdb.europe-west1.firebasedatabase.app" style="flex:1;" />
+      <button type="button" class="ok" id="btnSaveFb">Firebase Kaydet</button>
+      <button type="button" class="sec" id="btnPushFb">Şimdi Eşitle</button>
+    </div>
+    <div class="status-msg" id="fbStatus"></div>
+
+    <h3>Yapay Zeka Proxy Ayarı</h3>
     <div class="row">
       <input id="proxyInput" placeholder="İsteğe bağlı PROXY_URL (Cloudflare Worker / Firebase Function)" style="flex:1;" />
       <button type="button" id="btnSaveProxy">Proxy Kaydet</button>
@@ -169,13 +184,24 @@
   </div>
 </div>
 
+<!-- Firebase Gerçek Zamanlı Veritabanı (Compat SDK) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
 <script>
 const STORAGE_KEY = 'uzun_elektrik_state_v1';
+const FB_NODE = 'bakim_onarim_butce';
 let lastAddSignature = '';
 let lastAddTime = 0;
 
+let fbDb = null;
+let fbRef = null;
+let fbActiveUrl = '';
+let isApplyingRemote = false;
+
 const defaultState = {
   proxyUrl: 'https://uzun-elektrik-proxy.kadiruzun6767.workers.dev',
+  firebaseUrl: '',
   budget: [],
   faults: [],
   cards: []
@@ -186,6 +212,7 @@ function loadState() {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     return {
       proxyUrl: typeof raw.proxyUrl === 'string' && raw.proxyUrl.trim() ? raw.proxyUrl.trim() : defaultState.proxyUrl,
+      firebaseUrl: typeof raw.firebaseUrl === 'string' ? raw.firebaseUrl.trim().replace(/\/+$/, '') : '',
       budget: Array.isArray(raw.budget) ? raw.budget : [],
       faults: Array.isArray(raw.faults) ? raw.faults : [],
       cards: Array.isArray(raw.cards) ? raw.cards : []
@@ -196,8 +223,77 @@ function loadState() {
 }
 
 let state = loadState();
-function saveState() {
+
+function setSyncBadge(text, cls = '') {
+  const el = document.getElementById('syncBadge');
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'sync-badge' + (cls ? ' ' + cls : '');
+}
+
+function saveState(skipCloud = false) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (!skipCloud && fbRef && !isApplyingRemote) {
+    fbRef.set({
+      budget: state.budget,
+      faults: state.faults,
+      cards: state.cards,
+      updatedAt: Date.now()
+    }).then(() => {
+      setSyncBadge('Bulut: Canlı Eşitlendi', 'on');
+    }).catch(err => {
+      setSyncBadge('Bulut Hatası', 'err');
+      console.error('Firebase yazma hatası:', err);
+    });
+  }
+}
+
+function initFirebase(url) {
+  const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+  const statusEl = document.getElementById('fbStatus');
+  if (!cleanUrl) {
+    setSyncBadge('Bulut: Bağlı değil', '');
+    if (statusEl) statusEl.textContent = 'Firebase URL girilmedi. Veriler sadece bu cihazda saklanıyor.';
+    return;
+  }
+  if (!cleanUrl.startsWith('https://')) {
+    setSyncBadge('Bulut: Geçersiz URL', 'err');
+    if (statusEl) statusEl.textContent = 'Lütfen https:// ile başlayan Firebase Database URL girin.';
+    return;
+  }
+  if (fbActiveUrl === cleanUrl && fbRef) return;
+
+  try {
+    const appName = 'bakimButceApp_' + Date.now();
+    const app = firebase.initializeApp({ databaseURL: cleanUrl }, appName);
+    fbDb = app.database();
+    fbRef = fbDb.ref(FB_NODE);
+    fbActiveUrl = cleanUrl;
+    setSyncBadge('Bulut: Bağlanıyor...', '');
+
+    fbRef.on('value', snapshot => {
+      const data = snapshot.val();
+      setSyncBadge('Bulut: Canlı Eşitlendi', 'on');
+      if (statusEl) statusEl.textContent = 'Firebase bağlantısı aktif (' + FB_NODE + ').';
+      if (!data) return;
+
+      isApplyingRemote = true;
+      state.budget = Array.isArray(data.budget) ? data.budget : [];
+      state.faults = Array.isArray(data.faults) ? data.faults : [];
+      state.cards = Array.isArray(data.cards) ? data.cards : [];
+      saveState(true);
+      renderBudget();
+      renderFaults();
+      renderCards();
+      isApplyingRemote = false;
+    }, err => {
+      setSyncBadge('Bulut Hatası', 'err');
+      if (statusEl) statusEl.textContent = 'Firebase okuma hatası: ' + (err.message || err);
+    });
+  } catch (err) {
+    setSyncBadge('Bulut Hatası', 'err');
+    if (statusEl) statusEl.textContent = 'Firebase başlatılamadı: ' + (err.message || err);
+  }
 }
 
 function nowStr() {
@@ -325,6 +421,7 @@ function renderDictArchive() {
 
 function renderAll() {
   document.getElementById('proxyInput').value = state.proxyUrl;
+  document.getElementById('fbUrlInput').value = state.firebaseUrl || '';
   renderBudget();
   renderFaults();
   renderCards();
@@ -423,4 +520,159 @@ function handleAccordionClick(e, prefix) {
     const c = state.cards[Number(openIdx)];
     document.getElementById('cardQuery').value = c.query;
     document.getElementById('cardResult').textContent = c.text;
-    document.getElementById
+    document.getElementById('cardPreview').value = c.text.replace(/\n+/g, ' | ');
+    switchTab('kart');
+    return;
+  }
+  const speakIdx = e.target.dataset[prefix + 'Speak'];
+  if (speakIdx !== undefined) {
+    const c = state.cards[Number(speakIdx)];
+    if (c?.text && 'speechSynthesis' in window) {
+      speechSynthesis.cancel();
+      speechSynthesis.speak(new SpeechSynthesisUtterance(c.text));
+    }
+    return;
+  }
+  const delIdx = e.target.dataset[prefix + 'Del'];
+  if (delIdx !== undefined) {
+    if (!confirm('Bu kaydı silmek istiyor musunuz?')) return;
+    state.cards.splice(Number(delIdx), 1);
+    saveState();
+    renderCards();
+  }
+}
+
+document.getElementById('cardsList').addEventListener('click', e => handleAccordionClick(e, 'c'));
+document.getElementById('dictArchiveList').addEventListener('click', e => handleAccordionClick(e, 'd'));
+
+document.getElementById('dictSearch').addEventListener('input', renderDictArchive);
+document.getElementById('btnClearDictSearch').addEventListener('click', () => {
+  document.getElementById('dictSearch').value = '';
+  renderDictArchive();
+});
+
+document.getElementById('btnHideRef').addEventListener('click', () => {
+  document.getElementById('refCard').style.display = 'none';
+});
+
+document.getElementById('btnSaveFb').addEventListener('click', () => {
+  const val = document.getElementById('fbUrlInput').value.trim().replace(/\/+$/, '');
+  state.firebaseUrl = val;
+  saveState(true);
+  initFirebase(val);
+});
+
+document.getElementById('btnPushFb').addEventListener('click', () => {
+  if (!fbRef) {
+    document.getElementById('fbStatus').textContent = 'Önce geçerli bir Firebase Database URL kaydedin.';
+    return;
+  }
+  saveState(false);
+  document.getElementById('fbStatus').textContent = 'Mevcut veriler buluta gönderildi.';
+});
+
+document.getElementById('btnSaveProxy').addEventListener('click', () => {
+  const val = document.getElementById('proxyInput').value.trim();
+  state.proxyUrl = val;
+  saveState(true);
+  document.getElementById('proxyStatus').textContent = 'Proxy adresi kaydedildi.';
+});
+
+async function fetchCard(promptText) {
+  const resEl = document.getElementById('cardResult');
+  const prevEl = document.getElementById('cardPreview');
+  if (!state.proxyUrl) {
+    resEl.textContent = 'Önce Marka / Sözlük sekmesinde PROXY_URL kaydedin.';
+    return;
+  }
+  const formattedPrompt = `Yanıtı her zaman Türkçe, kısa ve teknik saha kartı formatında ver. Sorgu: ${promptText}`;
+  resEl.textContent = 'Sorgulanıyor...';
+  try {
+    const r = await fetch(state.proxyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: formattedPrompt, query: formattedPrompt, prompt: formattedPrompt })
+    });
+    const data = await r.json().catch(() => ({}));
+    const rawText = data.text ?? data.reply ?? data.result ?? data.answer ?? data.body ?? JSON.stringify(data);
+    const text = cleanCardText(rawText);
+    resEl.textContent = text;
+    prevEl.value = text.replace(/\n+/g, ' | ');
+
+    if (text && !text.startsWith('Proxy hatası')) {
+      state.cards.unshift({ date: nowStr(), query: promptText, text });
+      saveState();
+      renderCards();
+    }
+  } catch (err) {
+    resEl.textContent = 'Proxy hatası: ' + (err.message || err);
+  }
+}
+
+document.getElementById('btnFetchCard').addEventListener('click', () => {
+  fetchCard(document.getElementById('cardQuery').value.trim() || '11kwmotor');
+});
+
+document.getElementById('btnCmd').addEventListener('click', () => {
+  const q = document.getElementById('cmdInput').value.trim() || '11kwmotor';
+  document.getElementById('cardQuery').value = q;
+  document.getElementById('refCard').style.display = 'block';
+  fetchCard(q);
+});
+
+document.getElementById('btnExport').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'uzun-elektrik-yedek.json';
+  a.click();
+});
+
+document.getElementById('fileImport').addEventListener('change', async e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const imported = JSON.parse(await file.text());
+    state = {
+      proxyUrl: imported.proxyUrl || state.proxyUrl,
+      firebaseUrl: imported.firebaseUrl || state.firebaseUrl,
+      budget: Array.isArray(imported.budget) ? imported.budget : [],
+      faults: Array.isArray(imported.faults) ? imported.faults : [],
+      cards: Array.isArray(imported.cards) ? imported.cards : []
+    };
+    saveState(false);
+    renderAll();
+    if (state.firebaseUrl) initFirebase(state.firebaseUrl);
+  } catch {
+    alert('Geçersiz JSON dosyası.');
+  }
+});
+
+document.getElementById('btnSpeak').addEventListener('click', () => {
+  const txt = document.getElementById('cardResult').textContent.trim();
+  if (txt && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(txt));
+  }
+});
+
+document.getElementById('btnVoice').addEventListener('click', () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const errEl = document.getElementById('voiceErr');
+  if (!SR) { errEl.textContent = 'Tarayıcı sesli girişi desteklemiyor.'; return; }
+  const rec = new SR();
+  rec.lang = 'tr-TR';
+  rec.onerror = ev => { errEl.textContent = 'Ses hatası: ' + ev.error; };
+  rec.onresult = ev => {
+    const t = ev.results[0][0].transcript;
+    document.getElementById('cmdInput').value = t;
+    errEl.textContent = '';
+  };
+  rec.start();
+});
+
+renderAll();
+if (state.firebaseUrl) initFirebase(state.firebaseUrl);
+</script>
+</body>
+</html>
